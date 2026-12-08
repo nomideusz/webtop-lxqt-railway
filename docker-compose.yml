@@ -1,0 +1,39 @@
+# Linux Desktop: Ubuntu with the LXQt desktop, streamed to the browser, home kept on a volume.
+#
+# Two values are required before it starts:
+#   DOMAIN    a hostname that points at this server (your own domain, or the server's
+#             own hostname from your provider's panel). Caddy gets a certificate for it.
+#             The desktop stream needs HTTPS: browsers refuse its video decoder on plain HTTP.
+#   PASSWORD  the login password. It is the only gate in front of a desktop with sudo.
+#
+# After it starts, open https://<DOMAIN> and log in as CUSTOM_USER / PASSWORD.
+# Ports 80 and 443 must be free on the server.
+services:
+  desktop:
+    image: ghcr.io/two-workspaces/webtop-lxqt:0bf7940
+    restart: unless-stopped
+    environment:
+      CUSTOM_USER: ${CUSTOM_USER:-admin}
+      PASSWORD: ${PASSWORD:?Set PASSWORD, the login for the desktop}
+      TZ: ${TZ:-UTC}
+      TITLE: ${TITLE:-Linux Desktop (Ubuntu LXQt)}
+      PORT: "3000"
+    shm_size: "1gb"
+    volumes:
+      - config:/config
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - desktop
+    command: caddy reverse-proxy --from ${DOMAIN:?Set DOMAIN, a hostname that points at this server} --to desktop:3000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+
+volumes:
+  config:
+  caddy_data:

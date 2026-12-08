@@ -1,6 +1,6 @@
 # Deploy and Host a Linux Desktop (Ubuntu LXQt) on Railway
 
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/linux-desktop-lxqt?referralCode=sLjDXb&utm_medium=integration&utm_source=button&utm_campaign=linux-desktop-lxqt)
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/linux-desktop-lxqt?referralCode=sLjDXb&utm_medium=integration&utm_source=button&utm_campaign=linux-desktop-lxqt) <!-- off-railway -->[![Deploy on Hostinger](https://assets.hostinger.com/vps/deploy.svg)](https://www.hostinger.com/docker-hosting?compose_url=https://raw.githubusercontent.com/two-workspaces/webtop-lxqt/refs/heads/main/docker-compose.yml&REFERRALCODE=GZOBDYMETYN9)<!-- /off-railway -->
 
 This template runs a full Ubuntu desktop with the LXQt environment in the cloud, streamed to any device through the [linuxserver.io Webtop](https://docs.linuxserver.io/images/docker-webtop/) Selkies web interface. Open your Railway domain, log in, and you have a real Linux desktop with a terminal, file manager, browser and `sudo`. Installed packages, files and settings under the home directory persist between visits.
 
@@ -43,3 +43,18 @@ Notes and limits:
 Railway is a singular platform to deploy your infrastructure stack. Railway will host your infrastructure so you don't have to deal with configuration, while allowing you to vertically and horizontally scale it.
 
 By deploying a Linux desktop on Railway, you are one step closer to supporting a complete full-stack application with minimal burden. Host your servers, databases, AI agents, and more on Railway.
+
+<!-- off-railway -->
+## Run it on your own server
+
+The same image runs anywhere Docker does. [`docker-compose.yml`](docker-compose.yml) starts the desktop with one volume for `/config` and puts [Caddy](https://caddyserver.com/) in front for HTTPS, which the desktop stream needs: browsers refuse its video decoder on plain HTTP.
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/two-workspaces/webtop-lxqt/main/docker-compose.yml
+DOMAIN=desktop.example.com PASSWORD='a strong password' docker compose up -d
+```
+
+`DOMAIN` is a hostname that points at the server (your own domain, or the hostname your provider gave the server); Caddy gets a certificate for it, so ports 80 and 443 must be free. `PASSWORD` is the only gate in front of a desktop with sudo. Both are required. Then open `https://<DOMAIN>` and log in as `admin`.
+
+On a Hostinger VPS, the Deploy on Hostinger button at the top opens Docker Manager with this file loaded; set the two variables there. The button is a referral link.
+<!-- /off-railway -->
