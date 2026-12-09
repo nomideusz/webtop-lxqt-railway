@@ -1,8 +1,14 @@
 FROM linuxserver/webtop:ubuntu-lxqt-c437ba01-ls7
 
-# MAX_RES capped the Xvfb screen on older X11 bases. This base streams a
-# Wayland desktop, which ignores it (a 4K window became 4800x2700); on small
-# plans 15-small-plan-resolution locks the size instead. Kept for X11 fallback.
+# The LXQt image asks for Selkies' Wayland backend (PIXELFLUX_WAYLAND=true), which nests labwc
+# inside Selkies 2.3's capture compositor. That pairing streams a black 1280x720 rectangle over
+# flat grey (labwc's first, empty output buffer) on connect, clicks and menus, often for good.
+# Selkies' X11 backend (its own Xvfb, openbox, the same LXQt session) is what the XFCE image runs,
+# and shows none of it. SELKIES_WAYLAND wins over PIXELFLUX_WAYLAND.
+ENV SELKIES_WAYLAND=false
+
+# MAX_RES capped the old base's Xvfb; Selkies 2.3 sizes the screen to the viewer's window and
+# ignores it. On small plans 15-small-plan-resolution locks the size instead. Kept for older bases.
 ENV MAX_RES=3840x2160
 
 # The Selkies 2.3 base has no nginx: Selkies serves the desktop itself, asking for

@@ -1,6 +1,6 @@
 #!/bin/sh
-# This image streams a Wayland desktop that Selkies sizes to the viewer's
-# window (times its DPI scale), up to 7680x4320; MAX_RES does nothing here.
+# Selkies sizes the desktop to the viewer's window (times its DPI scale);
+# MAX_RES does nothing here.
 # On a 0.5 GB plan a large or HiDPI screen (a 4K window became 4800x2700)
 # OOM-kills Selkies every few seconds and the page sits on "Waiting for
 # stream...", while Railway still shows the deploy as SUCCESS. Under 700 MiB
