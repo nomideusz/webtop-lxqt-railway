@@ -1,4 +1,4 @@
-FROM linuxserver/webtop:ubuntu-lxqt-c437ba01-ls7
+FROM linuxserver/webtop:ubuntu-lxqt-7927f20b-ls8
 
 # The LXQt image asks for Selkies' Wayland backend (PIXELFLUX_WAYLAND=true), which nests labwc
 # inside Selkies 2.3's capture compositor. That pairing streams a black 1280x720 rectangle over
