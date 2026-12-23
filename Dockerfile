@@ -28,4 +28,10 @@ ENV MAX_RES=3840x2160
 # this repo still probe after an update.
 ENV CUSTOM_PORT=3002 SELKIES_ADDR=127.0.0.1
 COPY root/ /
-RUN chmod +x /custom-cont-init.d/15-small-plan-resolution /custom-services.d/drop-file-cache /custom-services.d/railway-proxy /usr/local/bin/drop-file-cache /usr/local/bin/railway-proxy
+RUN chmod +x /custom-cont-init.d/15-small-plan-resolution /custom-services.d/drop-file-cache /custom-services.d/railway-proxy /usr/local/bin/drop-file-cache /usr/local/bin/railway-proxy /usr/local/bin/chromium-memory-notice
+
+# Ask before opening Chromium on a service too small for it. Fail the build if the base
+# renames or rewrites its launcher, so the notice can't silently disappear.
+RUN sed -i '0,/^BIN=/s##/usr/local/bin/chromium-memory-notice "$@" || exit 0\n&#' /usr/local/bin/wrapped-chromium \
+ && grep -q '^/usr/local/bin/chromium-memory-notice "$@" || exit 0$' /usr/local/bin/wrapped-chromium \
+ && bash -n /usr/local/bin/wrapped-chromium
