@@ -5,9 +5,10 @@ Up to the Selkies 2.3 base, nginx sat here and answered an unauthenticated
 /healthcheck, and services deployed from the repo keep that healthcheck path
 when they take an update. Selkies 2.3 serves the port itself, with no nginx,
 and asks for basic auth on /healthcheck. So this answers GET /healthcheck
-itself (200 while Selkies' own /api/health does, 502 otherwise) and relays
-every other request byte for byte, WebSockets and the login included:
-Selkies still checks CUSTOM_USER / PASSWORD on all of it.
+and /api/health itself (200 while Selkies' own /api/health answered in the last
+FAIL_AFTER seconds, 502 otherwise) and relays every other request byte for
+byte, WebSockets and the login included: Selkies still checks CUSTOM_USER /
+PASSWORD on all of it.
 
 One request per connection: only the first request on a connection is looked
 at, so a plain HTTP exchange is relayed with "Connection: close" both ways and
@@ -18,6 +19,7 @@ the stream's.
 """
 import asyncio
 import os
+import signal
 
 UPSTREAM = ("127.0.0.1", int(os.environ.get("CUSTOM_PORT") or 3002))
 PORT = int(os.environ.get("PORT") or 3000)
@@ -35,6 +37,115 @@ async def selkies_up():
         return status.split()[1:2] == [b"200"]
     except (OSError, asyncio.TimeoutError, IndexError):
         return False
+
+
+# Railway keeps calling the healthcheck on a live deploy and restarts the service when it
+# goes unanswered. A desktop out of memory often isn't OOM-killed: it stalls for minutes,
+# re-reading its own code from disk, and nothing answers. So this answers the healthcheck
+# itself while Selkies was seen alive in the last FAIL_AFTER seconds, and closes the largest
+# app when the whole container stalls on memory. A Selkies that stays silent longer fails the
+# check, so Railway restarts the service. Don't restart Selkies alone: its child process keeps
+# port 3002, and the new one can't bind it and starts a second desktop session.
+CHECK_EVERY = 15       # seconds between looks at Selkies
+FAIL_AFTER = 180       # seconds of silence before the healthcheck fails and Railway steps in
+STALL_SHARE = 0.10     # share of time every process waited for memory...
+STALL_CHECKS = 2       # ...in this many checks in a row
+GUARD_EVERY = 2
+NEARLY_FULL = 0.90     # and only with this much of the memory limit in use
+last_ok = None         # loop time of Selkies' last healthy answer
+
+
+def healthy():
+    return last_ok is not None and asyncio.get_running_loop().time() - last_ok < FAIL_AFTER
+
+
+async def watch_selkies():
+    global last_ok
+    while True:
+        if await selkies_up():
+            last_ok = asyncio.get_running_loop().time()
+        await asyncio.sleep(CHECK_EVERY if last_ok is not None else 1)
+
+
+CGROUP = "/sys/fs/cgroup/memory."
+
+
+def stalled_us():
+    """Microseconds so far in which every process here was waiting for memory, or None.
+
+    Only this container's own reading: /proc/pressure can be the whole host's, and closing an
+    app because a neighbour is short of memory would be wrong. Replicas that boot as VMs without
+    these files go unguarded.
+    """
+    try:
+        with open(CGROUP + "pressure") as f:
+            for line in f:
+                if line.startswith("full"):
+                    return int(line.rsplit("total=", 1)[1])
+    except (OSError, IndexError, ValueError):
+        pass
+    return None
+
+
+def nearly_full():
+    try:
+        with open(CGROUP + "current") as cur, open(CGROUP + "max") as top:
+            return int(cur.read()) >= int(top.read()) * NEARLY_FULL
+    except (OSError, ValueError):  # "max" = no limit
+        return False
+
+
+# The desktop itself: never closed.
+KEEP = ("selkies", "xvfb", "openbox", "labwc", "lxqt", "pcmanfm", "dbus", "pulseaudio", "s6-", "xsettingsd",
+        "xdg-", "startwm", "bash", "sh", "sudo", "apt", "dpkg", "cron", "init", "polkit", "cups", "gvfs", "at-spi")
+
+
+def largest_app():
+    """(private pages, pid, name) of the biggest process that isn't part of the desktop."""
+    best = (0, 0, "")
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                name = f.read().strip()
+            if name.lower().startswith(KEEP):
+                continue
+            with open(f"/proc/{pid}/statm") as f:
+                _, rss, shared, *_ = map(int, f.read().split())
+        except (OSError, ValueError):
+            continue
+        best = max(best, (rss - shared, int(pid), name))
+    return best
+
+
+async def guard_memory():
+    before, hits = stalled_us(), 0
+    if before is None:
+        print("[railway] no memory readings for this container: apps won't be closed when memory runs out", flush=True)
+        return
+    now = asyncio.get_running_loop().time
+    t = now()
+    while True:
+        await asyncio.sleep(GUARD_EVERY)
+        total, t2 = stalled_us(), now()
+        if total is None:
+            continue
+        share = (total - before) / 1e6 / max(t2 - t, 0.1)
+        before, t = total, t2
+        hits = hits + 1 if share >= STALL_SHARE and nearly_full() else 0
+        if hits < STALL_CHECKS:
+            continue
+        pages, pid, name = largest_app()
+        if pages * 4096 < 16 << 20:
+            continue
+        print(f"[railway] out of memory: closed {name} (pid {pid}, {pages * 4 >> 10} MB) to keep the desktop"
+              " answering. Give the service more memory to run more.", flush=True)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        hits = 0
 
 
 async def reply(w, code, body, head_only=False):
@@ -91,8 +202,8 @@ async def handle(cr, cw):
         cw.close()
         return
     parts = head[0].split()
-    if len(parts) >= 2 and parts[0] in (b"GET", b"HEAD") and parts[1].split(b"?")[0] == b"/healthcheck":
-        if await selkies_up():
+    if len(parts) >= 2 and parts[0] in (b"GET", b"HEAD") and parts[1].split(b"?")[0] in (b"/healthcheck", b"/api/health"):
+        if healthy():
             await reply(cw, b"200 OK", b"ok", parts[0] == b"HEAD")
         else:
             await reply(cw, b"502 Bad Gateway", b"Selkies is not answering yet", parts[0] == b"HEAD")
@@ -125,6 +236,7 @@ async def handle(cr, cw):
 
 
 async def main():
+    tasks = [asyncio.ensure_future(watch_selkies()), asyncio.ensure_future(guard_memory())]  # noqa: F841 (kept alive)
     server = await asyncio.start_server(handle, port=PORT, reuse_address=True)  # every address, IPv4 and IPv6
     async with server:
         await server.serve_forever()
