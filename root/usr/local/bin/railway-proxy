@@ -44,8 +44,9 @@ async def selkies_up():
 # re-reading its own code from disk, and nothing answers. So this answers the healthcheck
 # itself while Selkies was seen alive in the last FAIL_AFTER seconds, and closes the largest
 # app when the whole container stalls on memory. A Selkies that stays silent longer fails the
-# check, so Railway restarts the service. Don't restart Selkies alone: its child process keeps
-# port 3002, and the new one can't bind it and starts a second desktop session.
+# check, so Railway restarts the service. Don't restart Selkies' launcher alone: its child process
+# keeps port 3002, and the new one can't bind it and starts a second desktop session. See
+# watch_screen for restarting the whole session.
 CHECK_EVERY = 15       # seconds between looks at Selkies
 FAIL_AFTER = 180       # seconds of silence before the healthcheck fails and Railway steps in
 STALL_SHARE = 0.10     # share of time every process waited for memory...
@@ -53,10 +54,14 @@ STALL_CHECKS = 2       # ...in this many checks in a row
 GUARD_EVERY = 2
 NEARLY_FULL = 0.90     # and only with this much of the memory limit in use
 last_ok = None         # loop time of Selkies' last healthy answer
+SCREEN_CHECKS = 2      # broken this many checks in a row (CHECK_EVERY apart) before a session restart
+MAX_RESTARTS = 3       # session restarts within RESTART_SPAN before giving up and failing the healthcheck
+RESTART_SPAN = 900
+gave_up = False
 
 
 def healthy():
-    return last_ok is not None and asyncio.get_running_loop().time() - last_ok < FAIL_AFTER
+    return not gave_up and last_ok is not None and asyncio.get_running_loop().time() - last_ok < FAIL_AFTER
 
 
 async def watch_selkies():
@@ -148,6 +153,83 @@ async def guard_memory():
         hits = 0
 
 
+def processes():
+    """{pid: (name, parent pid)} of what is running; zombies left out."""
+    found = {}
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    name, _, rest = f.read().partition("(")[2].rpartition(")")
+            except OSError:
+                continue
+            state, parent = rest.split()[:2]
+            if state != "Z":
+                found[int(pid)] = (name, int(parent))
+    return found
+
+
+def session(procs):
+    """The desktop session's pids, children first and the launcher last.
+
+    That is everything under the Selkies launcher, and what an earlier launcher left behind.
+    Orphans that aren't part of the desktop, such as a job the user keeps running, are left alone.
+    """
+    def depth(pid):
+        n = 0
+        while pid in procs and pid != 1:
+            name, parent = procs[pid]
+            if procs.get(parent, ("",))[0] == "s6-supervise":
+                return n if name == "selkies" else -1
+            if parent <= 1:
+                return n + 1 if name.lower().startswith(SESSION) else -1
+            pid, n = parent, n + 1
+        return -1
+    return [pid for d, pid in sorted(((depth(p), p) for p in procs), reverse=True) if d >= 0]
+
+
+SESSION = ("selkies", "xvfb", "openbox", "lxqt", "pcmanfm", "dbus", "pulseaudio", "xdg-", "gvfs", "at-spi", "cupsd")
+
+
+async def watch_screen():
+    """Restart the desktop session when its screen is gone.
+
+    Without Xvfb, Selkies tries the desktop five times and gives up, yet its own health path keeps
+    answering 200: the user has a dead desktop until they restart the service. A Selkies server
+    that lost its launcher is as bad: the next launcher can't bind the port and starts over for
+    good. In both, killing the whole session at once lets s6 start one clean desktop.
+    """
+    global gave_up
+    had_screen, broken, restarts = False, 0, []
+    now = asyncio.get_running_loop().time
+    while True:
+        await asyncio.sleep(CHECK_EVERY)
+        procs = processes()
+        screen = any(name == "Xvfb" for name, _ in procs.values())
+        had_screen = had_screen or screen  # never one on Selkies' Wayland backend
+        lost = any(name == "selkies" and parent == 1 for name, parent in procs.values())
+        broken = broken + 1 if had_screen and (lost or not screen) else 0
+        if not broken and (screen or not had_screen):
+            gave_up = False
+        if broken < SCREEN_CHECKS:
+            continue
+        broken = 0
+        restarts = [t for t in restarts if now() - t < RESTART_SPAN]
+        if len(restarts) >= MAX_RESTARTS:
+            if not gave_up:
+                print("[railway] the desktop's screen keeps dying: failing the healthcheck", flush=True)
+            gave_up = True
+            continue
+        restarts.append(now())
+        print("[railway] " + ("the streaming server lost its launcher" if lost else "the desktop's screen is gone")
+              + ": restarting the desktop session", flush=True)
+        for pid in session(procs):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
 async def reply(w, code, body, head_only=False):
     w.write(b"HTTP/1.1 %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n"
             b"Cache-Control: no-store\r\nConnection: close\r\n\r\n%s"
@@ -236,7 +318,8 @@ async def handle(cr, cw):
 
 
 async def main():
-    tasks = [asyncio.ensure_future(watch_selkies()), asyncio.ensure_future(guard_memory())]  # noqa: F841 (kept alive)
+    tasks = [asyncio.ensure_future(watch_selkies()), asyncio.ensure_future(guard_memory()),
+             asyncio.ensure_future(watch_screen())]  # noqa: F841 (kept alive)
     server = await asyncio.start_server(handle, port=PORT, reuse_address=True)  # every address, IPv4 and IPv6
     async with server:
         await server.serve_forever()
