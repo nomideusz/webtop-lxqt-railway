@@ -13,4 +13,7 @@ case "$max" in ''|max|*[!0-9]*) exit 0 ;; esac
 [ "$max" -lt 734003200 ] || exit 0
 printf 1920 > /run/s6/container_environment/SELKIES_MANUAL_WIDTH
 printf 1080 > /run/s6/container_environment/SELKIES_MANUAL_HEIGHT
+# The size no longer follows the viewer, so neither may the scale: on a display
+# scaled to 125% the wallpaper covered only 80% of the desktop.
+[ -n "$SELKIES_SCALING_DPI" ] || printf 96 > /run/s6/container_environment/SELKIES_SCALING_DPI
 echo "[railway] $((max >> 20)) MiB of memory: desktop locked at 1920x1080 (give it 1 GB to resize to your window)"
