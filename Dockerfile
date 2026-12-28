@@ -1,5 +1,12 @@
 FROM linuxserver/webtop:ubuntu-lxqt-a285e63a-ls10
 
+# Fail the build if the security update has not reached the mirror.
+ARG PASSWD_MIN=1:4.17.4-2ubuntu3.2
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade passwd login.defs \
+ && rm -rf /var/lib/apt/lists/* \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge "$PASSWD_MIN"
+
 # The LXQt image asks for Selkies' Wayland backend (PIXELFLUX_WAYLAND=true), which nests labwc
 # inside Selkies 2.3's capture compositor. That pairing streams a black 1280x720 rectangle over
 # flat grey (labwc's first, empty output buffer) on connect, clicks and menus, often for good.
@@ -18,7 +25,7 @@ ENV MAX_RES=3840x2160
 # this repo still probe after an update.
 ENV CUSTOM_PORT=3002 SELKIES_ADDR=127.0.0.1
 COPY root/ /
-RUN chmod +x /custom-cont-init.d/15-small-plan-resolution /custom-services.d/drop-file-cache /custom-services.d/railway-proxy /usr/local/bin/drop-file-cache /usr/local/bin/railway-proxy /usr/local/bin/chromium-memory-notice
+RUN chmod +x /custom-cont-init.d/15-small-plan-resolution /custom-cont-init.d/16-lxqt-defaults /custom-services.d/drop-file-cache /custom-services.d/railway-proxy /usr/local/bin/drop-file-cache /usr/local/bin/railway-proxy /usr/local/bin/chromium-memory-notice
 
 # Ask before opening Chromium on a service too small for it. Fail the build if the base
 # renames or rewrites its launcher, so the notice can't silently disappear.

@@ -1,0 +1,7 @@
+#!/bin/sh
+# With an existing profile directory, PCManFM-Qt skips the system profile
+# even when settings.conf is missing. The panel then sits on a black screen.
+profile=/config/.config/pcmanfm-qt/lxqt
+[ -d "$profile" ] && [ ! -e "$profile/settings.conf" ] || exit 0
+s6-setuidgid abc cp --update=none /etc/xdg/pcmanfm-qt/lxqt/settings.conf "$profile/" \
+    || echo "[railway] Could not restore the missing LXQt desktop settings" >&2
