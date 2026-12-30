@@ -1,11 +1,15 @@
-FROM linuxserver/webtop:ubuntu-lxqt-a285e63a-ls10
+FROM linuxserver/webtop:ubuntu-lxqt-dc0c24dc-ls11
 
-# Fail the build if the security update has not reached the mirror.
+# Fail the build if a security update has not reached the mirror.
 ARG PASSWD_MIN=1:4.17.4-2ubuntu3.2
+ARG SUDO_MIN=1.9.17p2-1ubuntu3.4
+ARG CHROMIUM_MIN=156.0.8078.159-1xtradeb1.2604.1
 RUN apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade passwd login.defs \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade passwd login.defs sudo \
  && rm -rf /var/lib/apt/lists/* \
- && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge "$PASSWD_MIN"
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge "$PASSWD_MIN" \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' sudo)" ge "$SUDO_MIN" \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' chromium)" ge "$CHROMIUM_MIN"
 
 # The LXQt image asks for Selkies' Wayland backend (PIXELFLUX_WAYLAND=true), which nests labwc
 # inside Selkies 2.3's capture compositor. That pairing streams a black 1280x720 rectangle over
